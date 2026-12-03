@@ -489,7 +489,7 @@ function tareasMovidas(plan, estado, iso) {
 function tareaRevision(estado, iso) {
   const sem = semanaISO(iso);
   const rev = valor(estado, 'rev:' + sem);
-  return nuevaTarea({ id: 'revision', area: 'sistema', texto: 'Revisión semanal (15 min): qué funcionó, qué no y qué cambias', det: 'Abre Nutrir → Revisión semanal. Con eso Rumbo ajusta tus metas de la próxima semana.', min: 15, prio: 1, derivada: true, hecha: !!rev, ir: '#/nutrir/revision' });
+  return nuevaTarea({ id: 'revision', area: 'sistema', texto: 'Revisión semanal (15 min): qué funcionó, qué no y qué cambias', det: 'Abre Nutrir → Revisión semanal. Con eso Rumbo ajusta tus metas de la próxima semana.', min: 15, prio: 1, derivada: true, hecha: !!rev, ir: '#nutrir-revision' });
 }
 
 /* ---------- día completo ---------- */
@@ -698,11 +698,11 @@ export function consejos(plan, estado, hoy, ahora = new Date()) {
   const hora = ahora.getHours();
 
   if (ruta.id === 'D') {
-    out.push({ id: 'diagnostico', nivel: 'atencion', texto: 'Registra tu diagnóstico de inglés (Duolingo English Test de práctica o un IELTS de práctica). Con ese dato Rumbo elige tu ruta y ajusta todos los bloques de inglés.', accion: { etiqueta: 'Registrar resultado', ir: '#/ingles/resultado' } });
+    out.push({ id: 'diagnostico', nivel: 'atencion', texto: 'Registra tu diagnóstico de inglés (Duolingo English Test de práctica o un IELTS de práctica). Con ese dato Rumbo elige tu ruta y ajusta todos los bloques de inglés.', accion: { etiqueta: 'Registrar resultado', ir: '#ingles-resultado' } });
   } else {
     const ult = resultados(estado).filter((r) => r.examen !== 'colocacion').pop();
     if (ult && diferenciaDias(ult.fecha, hoy) > 21 && ruta.id !== 'OK') {
-      out.push({ id: 'medir', nivel: 'info', texto: `Tu último simulacro fue hace ${diferenciaDias(ult.fecha, hoy)} días. Toca medir de nuevo para que la ruta siga siendo la correcta.`, accion: { etiqueta: 'Registrar resultado', ir: '#/ingles/resultado' } });
+      out.push({ id: 'medir', nivel: 'info', texto: `Tu último simulacro fue hace ${diferenciaDias(ult.fecha, hoy)} días. Toca medir de nuevo para que la ruta siga siendo la correcta.`, accion: { etiqueta: 'Registrar resultado', ir: '#ingles-resultado' } });
     }
   }
 
@@ -755,7 +755,7 @@ export function consejos(plan, estado, hoy, ahora = new Date()) {
   }
 
   if (w === 7 && !valor(estado, 'rev:' + semanaISO(hoy))) {
-    out.push({ id: 'revision', nivel: 'info', texto: 'Domingo: haz tu revisión semanal (15 min). Con ella ajusto las metas de la próxima semana.', accion: { etiqueta: 'Hacer revisión', ir: '#/nutrir/revision' } });
+    out.push({ id: 'revision', nivel: 'info', texto: 'Domingo: haz tu revisión semanal (15 min). Con ella ajusto las metas de la próxima semana.', accion: { etiqueta: 'Hacer revisión', ir: '#nutrir-revision' } });
   }
 
   const tasa = tasaCumplimiento(plan, estado, hoy, 7);
@@ -775,8 +775,10 @@ export function consejos(plan, estado, hoy, ahora = new Date()) {
     const lista = (plan.listas || []).find((l) => l.id === x.lista);
     const sig = lista?.items?.find((i) => (!i.rutas || i.rutas.includes(ruta.id)) && !hecho(estado, lista.clave + ':' + i.id));
     if (sig && (x.pasos || []).includes(sig.id) && !(x.salvo && hecho(estado, x.salvo))) {
+      // Solo rutas internas (#programa, #nutrir-revision o la forma antigua #/programa).
       const ir = x.accion?.ir;
-      const accion = typeof ir === 'string' && ir.startsWith('#/') ? { etiqueta: x.accion.etiqueta || 'Ver', ir } : undefined;
+      const interna = typeof ir === 'string' && /^#\/?[a-z]+(?:[-/][a-z0-9-]+)?$/.test(ir);
+      const accion = interna ? { etiqueta: x.accion.etiqueta || 'Ver', ir: '#' + ir.replace(/^#\/?/, '').replace('/', '-') } : undefined;
       out.push({ id: x.id, nivel: x.nivel || 'info', texto: x.texto, accion });
     }
   }

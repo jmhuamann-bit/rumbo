@@ -1,7 +1,7 @@
 // Servidor local para probar Rumbo sin GitHub.
 // Sirve la app y simula la API de contenidos de GitHub sobre una carpeta de datos de prueba.
 // Uso: node herramientas/servidor-dev.mjs [--puerto 5190] [--datos carpeta] [--semilla ruta/plan.json] [--lento]
-// Luego abre http://localhost:5190/?dev
+// Luego abre http://localhost:5190/?dev (GitHub simulado) o http://localhost:5190/?claude (Claude simulado)
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -80,6 +80,13 @@ const servidor = http.createServer(async (req, res) => {
       console.log(`[dev] ${nombre} reemplazado desde fuera`);
       return json(res, 200, { ok: true });
     }
+    // Modo Claude simulado (?claude): el plan se sirve junto a la página, como en el artefacto.
+    if (url.pathname === '/plan.json') {
+      const p = path.join(datos, 'plan.json');
+      if (!fs.existsSync(p)) return json(res, 404, { message: 'Sin plan.json en los datos de prueba' });
+      res.writeHead(200, { 'Content-Type': TIPOS['.json'], 'Cache-Control': 'no-store' });
+      return fs.createReadStream(p).pipe(res);
+    }
     let ruta = decodeURIComponent(url.pathname);
     if (ruta.endsWith('/')) ruta += 'index.html';
     const archivo = path.resolve(path.join(raiz, ruta));
@@ -95,4 +102,4 @@ const servidor = http.createServer(async (req, res) => {
   }
 });
 
-servidor.listen(puerto, () => console.log(`Rumbo en http://localhost:${puerto}/?dev · datos de prueba: ${datos}`));
+servidor.listen(puerto, () => console.log(`Rumbo en http://localhost:${puerto}/?dev (o /?claude) · datos de prueba: ${datos}`));

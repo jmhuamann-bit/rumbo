@@ -10,14 +10,21 @@ export const URL_LLAVE = 'https://github.com/settings/personal-access-tokens/new
   encodeURIComponent('Rumbo: leer y guardar mi avance en rumbo-datos') +
   `&target_name=${REPO.duenio}&expires_in=366&contents=write`;
 
-export const TEXTO_SYNC = {
+const TEXTO_SYNC = {
   'sin-llave': 'Sin conectar',
+  conectando: 'Conectando…',
   pendiente: 'Cambios por guardar',
   sincronizando: 'Guardando…',
-  ok: 'Guardado en GitHub',
-  'sin-conexion': 'Sin conexión: guardado en este dispositivo',
+  'sin-conexion': 'Sin conexión: guardado aquí',
+  'sin-acceso': 'Solo en este dispositivo',
   error: 'No se pudo guardar',
 };
+
+/** Texto corto del estado de guardado. */
+export function textoSync(estado, almacen) {
+  if (estado === 'ok') return `Guardado en ${almacen?.enClaude ? 'Claude' : 'GitHub'}`;
+  return TEXTO_SYNC[estado] || '';
+}
 
 function hace(iso) {
   if (!iso) return 'nunca';
@@ -32,17 +39,47 @@ function grupoDias(nombre, seleccion) {
   return html`<div class="chips">${DIAS.map(([w, n]) => html`<label class="chip-radio"><input type="checkbox" name="${nombre}" value="${w}" data-lista="1" ${seleccion.includes(w) ? 'checked' : ''}><span>${n}</span></label>`)}</div>`;
 }
 
-export function vistaAjustes(ctx) {
-  const { plan, estado, almacen } = ctx;
-  const s = almacen.estadoSync;
-  const cfg = config(plan, estado);
-  const tema = localStorage.getItem('rumbo.tema') || 'auto';
-  return html`
-    ${cabecera('Ajustes', { sobre: 'Rumbo' })}
+function temaActual() {
+  try { return localStorage.getItem('rumbo.tema') || 'auto'; } catch { return 'auto'; }
+}
 
+function lineaEstado(almacen) {
+  const s = almacen.estadoSync;
+  const ico = s.estado === 'ok' ? 'nubeOk' : s.estado === 'error' || s.estado === 'sin-conexion' || s.estado === 'sin-acceso' ? 'nubeNo' : 'nube';
+  return html`<p class="estado-sync estado-${s.estado}">${icono(ico, 'ico-mini')}<b>${textoSync(s.estado, almacen) || s.estado}</b>${s.mensaje ? html` · ${s.mensaje}` : ''}</p>`;
+}
+
+/* ---- secciones que cambian según dónde vive el avance ---- */
+
+function seccionesClaude(almacen) {
+  return html`
+    ${seccion('Dónde se guarda tu avance', html`
+      ${lineaEstado(almacen)}
+      <p>En tu cuenta de Claude, en la base de datos privada de esta página. Cada cambio se guarda solo en unos segundos y aparece en tus otros dispositivos sin hacer nada.</p>
+      <p class="nota">Última vez guardado: ${hace(almacen.estadoSync.ultima)}.</p>
+      <div class="botones">
+        <button class="btn" data-accion="sincronizar">${icono('girar', 'ico-mini')}Guardar ahora</button>
+      </div>
+    `)}
+
+    ${seccion('Tus otros dispositivos', html`
+      <p>Abre este mismo enlace de Claude en tu celular o en otra computadora, con tu sesión de Claude iniciada: entras directo, sin llaves ni pasos extra.</p>
+      <details class="plegable-simple" data-id="acceso-directo">
+        <summary>Tener Rumbo a un toque</summary>
+        <ul class="lista-puntos">
+          <li><b>Celular:</b> abre el enlace en el navegador y elige «Agregar a la pantalla principal» (Android) o Compartir → «Agregar a inicio» (iPhone).</li>
+          <li><b>Computadora:</b> guárdalo en tus marcadores o fíjalo como pestaña.</li>
+          <li>También lo encuentras entre tus artefactos en Claude.</li>
+        </ul>
+      </details>
+    `)}`;
+}
+
+function seccionesGitHub(almacen) {
+  return html`
     ${seccion('Conexión con GitHub', html`
-      <p class="estado-sync estado-${s.estado}">${icono(s.estado === 'ok' ? 'nubeOk' : s.estado === 'error' || s.estado === 'sin-conexion' ? 'nubeNo' : 'nube', 'ico-mini')}<b>${TEXTO_SYNC[s.estado] || s.estado}</b>${s.mensaje ? html` · ${s.mensaje}` : ''}</p>
-      <p class="nota">Última sincronización: ${hace(s.ultima)}. ${almacen.dev ? 'Modo de prueba local: los datos van a una copia, no a GitHub.' : html`Tus datos viven en tu repositorio privado ${enlace(`https://github.com/${REPO.duenio}/${REPO.repo}`, `${REPO.duenio}/${REPO.repo}`)}.`}</p>
+      ${lineaEstado(almacen)}
+      <p class="nota">Última sincronización: ${hace(almacen.estadoSync.ultima)}. ${almacen.dev ? 'Modo de prueba local: los datos van a una copia, no a GitHub.' : html`Tus datos viven en tu repositorio privado ${enlace(`https://github.com/${REPO.duenio}/${REPO.repo}`, `${REPO.duenio}/${REPO.repo}`)}.`}</p>
       <div class="botones">
         <button class="btn" data-accion="sincronizar">${icono('girar', 'ico-mini')}Sincronizar ahora</button>
         <button class="btn btn-sec" data-accion="desconectar">Desconectar este dispositivo</button>
@@ -63,7 +100,56 @@ export function vistaAjustes(ctx) {
           <li><b>Computadora (Chrome o Edge):</b> ícono de instalar en la barra de direcciones.</li>
         </ul>
       </details>
-    `)}
+    `)}`;
+}
+
+function seccionCalendario(almacen) {
+  if (almacen.enClaude) {
+    return seccion('Calendario', html`
+      <p>Descarga tu plan como calendario: el resumen de cada día a las 8:30, el cierre del día a las 21:30, la revisión de los domingos a las 18:00, tus clases (si las registraste) y las fechas clave de tus hitos.</p>
+      <p class="nota">Google Calendar en la computadora: Configuración → Importar y exportar → elige el archivo .csv. Conviene importarlo en un calendario nuevo llamado «Rumbo» para poder borrarlo entero si cambias el plan.</p>
+      <div class="botones">
+        <button class="btn" data-accion="descargar-ics">${icono('descargar', 'ico-mini')}Descargar para Google Calendar (.csv)</button>
+        <button class="btn btn-sec" data-accion="copiar-ics">${icono('copiar', 'ico-mini')}Copiar en formato .ics</button>
+      </div>
+    `);
+  }
+  return seccion('Calendario', html`
+    <p>Descarga un archivo de calendario con: el resumen de cada día a las 8:30, el cierre del día a las 21:30, la revisión de los domingos a las 18:00, tus clases (si las registraste) y las fechas clave de tus hitos con aviso 3 días antes.</p>
+    <p class="nota">Ábrelo en Google Calendar (Configuración → Importar), Outlook o el calendario del celular. Si cambias el plan, vuelve a descargarlo.</p>
+    <button class="btn" data-accion="descargar-ics">${icono('descargar', 'ico-mini')}Descargar calendario (.ics)</button>
+  `);
+}
+
+function seccionPrivacidad(almacen) {
+  if (almacen.enClaude) {
+    return seccion('Privacidad', html`
+      <ul class="lista-puntos">
+        <li>Rumbo es una página privada de tu cuenta de Claude: nadie más la ve, salvo que tú la compartas.</li>
+        <li>Tu avance vive en la base de datos de esta página, con reglas que solo dejan leerlo y cambiarlo a su dueño: aunque algún día compartieras la página, tus datos seguirían siendo solo tuyos.</li>
+        <li>El coach envía a Claude el resumen de tu avance solo cuando tú le escribes.</li>
+        <li>El código de Rumbo es público en GitHub pero no contiene nada tuyo; tu plan está aquí y en tu repositorio privado <b>${REPO.repo}</b>.</li>
+      </ul>
+    `);
+  }
+  return seccion('Privacidad', html`
+    <ul class="lista-puntos">
+      <li>La página de Rumbo es pública pero no contiene nada tuyo: es solo el programa.</li>
+      <li>Tu plan y tu avance viven en el repositorio privado <b>${REPO.repo}</b>. Solo se leen con tu llave.</li>
+      <li>La llave se guarda únicamente en los navegadores donde la usaste. «Desconectar» la borra de este dispositivo.</li>
+      <li>Para cortar el acceso en todos lados: borra la llave en GitHub → Settings → Developer settings → Personal access tokens.</li>
+    </ul>
+  `);
+}
+
+export function vistaAjustes(ctx) {
+  const { plan, estado, almacen } = ctx;
+  const cfg = config(plan, estado);
+  const tema = temaActual();
+  return html`
+    ${cabecera('Ajustes', { sobre: 'Rumbo' })}
+
+    ${almacen.enClaude ? seccionesClaude(almacen) : seccionesGitHub(almacen)}
 
     ${seccion('Metas semanales', html`
       <form class="formulario" data-form="metas">
@@ -89,11 +175,7 @@ export function vistaAjustes(ctx) {
       </form>
     `)}
 
-    ${seccion('Calendario', html`
-      <p>Descarga un archivo de calendario con: el resumen de cada día a las 8:30, el cierre del día a las 21:30, la revisión de los domingos a las 18:00, tus clases (si las registraste) y las fechas clave de tus hitos con aviso 3 días antes.</p>
-      <p class="nota">Ábrelo en Google Calendar (Configuración → Importar), Outlook o el calendario del celular. Si cambias el plan, vuelve a descargarlo.</p>
-      <button class="btn" data-accion="descargar-ics">${icono('descargar', 'ico-mini')}Descargar calendario (.ics)</button>
-    `)}
+    ${seccionCalendario(almacen)}
 
     ${seccion('Apariencia', html`
       <div class="chips" role="group" aria-label="Tema">
@@ -102,21 +184,14 @@ export function vistaAjustes(ctx) {
     `)}
 
     ${seccion('Respaldo', html`
-      <p>GitHub ya guarda cada cambio con su historial. Si igual quieres una copia en tu computadora, descárgala aquí; también puedes importar un respaldo (se combina con lo que ya tienes).</p>
+      <p>${almacen.enClaude ? 'Claude ya guarda tu avance.' : 'GitHub ya guarda cada cambio con su historial.'} Si igual quieres una copia en tu computadora, descárgala aquí; también puedes importar un respaldo (se combina con lo que ya tienes).</p>
       <div class="botones">
         <button class="btn btn-sec" data-accion="descargar-respaldo">${icono('descargar', 'ico-mini')}Descargar respaldo</button>
         <label class="btn btn-sec">Importar respaldo<input type="file" accept="application/json,.json" data-cambio="importar-respaldo" hidden></label>
       </div>
     `)}
 
-    ${seccion('Privacidad', html`
-      <ul class="lista-puntos">
-        <li>La página de Rumbo es pública pero no contiene nada tuyo: es solo el programa.</li>
-        <li>Tu plan y tu avance viven en el repositorio privado <b>${REPO.repo}</b>. Solo se leen con tu llave.</li>
-        <li>La llave se guarda únicamente en los navegadores donde la usaste. «Desconectar» la borra de este dispositivo.</li>
-        <li>Para cortar el acceso en todos lados: borra la llave en GitHub → Settings → Developer settings → Personal access tokens.</li>
-      </ul>
-    `)}
+    ${seccionPrivacidad(almacen)}
 
     <p class="pie">Plan versión ${plan.version} · actualizado el ${plan.actualizado} · Rumbo ${ctx.version}</p>
   `;

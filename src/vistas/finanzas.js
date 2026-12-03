@@ -62,7 +62,7 @@ export function vistaFinanzas(ctx) {
   const notas = notasPropias(estado, 'finanzas', ents);
 
   return html`
-    ${cabecera(area.nombre, { sobre: 'Área', atras: '#/areas', texto: area.texto || area.desc })}
+    ${cabecera(area.nombre, { sobre: 'Área', atras: '#areas', texto: area.texto || area.desc })}
 
     <p class="banda banda-aviso">${icono('info', 'ico-mini')}${fin.aviso}</p>
 

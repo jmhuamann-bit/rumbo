@@ -34,7 +34,7 @@ export function vistaIngles(ctx) {
   const notas = notasPropias(estado, 'ingles', ents);
 
   return html`
-    ${cabecera(area.nombre, { sobre: 'Área', atras: '#/areas', texto: area.texto || area.desc })}
+    ${cabecera(area.nombre, { sobre: 'Área', atras: '#areas', texto: area.texto || area.desc })}
 
     <section class="ruta ruta-${ruta.id}">
       <div class="ruta-cabeza">
@@ -151,13 +151,13 @@ function bloqueResultados(ctx, res) {
 function bloqueClases(cfg) {
   const c = cfg.clases;
   if (!c || !c.activo) {
-    return vacio('Cuando elijas instituto y horario, regístralo: pongo tus clases en cada día y ajusto el estudio propio para que no se te recargue.', html`<a class="btn" href="#/nutrir/clases">Registrar mis clases</a>`);
+    return vacio('Cuando elijas instituto y horario, regístralo: pongo tus clases en cada día y ajusto el estudio propio para que no se te recargue.', html`<a class="btn" href="#nutrir-clases">Registrar mis clases</a>`);
   }
   return html`
     <div class="tarjeta">
       <h3>${c.instituto || 'Clases de inglés'}</h3>
       <p>${(c.dias || []).map((w) => CORTO_DIA[w]).join(', ')}${c.hora ? ` · ${c.hora}` : ''} · ${minutosATexto(Number(c.minutos) || 120)}</p>
       <p class="sobre">${c.desde ? `Desde el ${formatoCorto(c.desde)}` : ''}${c.hasta ? ` hasta el ${formatoCorto(c.hasta)}` : ''}</p>
-      <a class="btn btn-sec btn-chico" href="#/nutrir/clases">Editar</a>
+      <a class="btn btn-sec btn-chico" href="#nutrir-clases">Editar</a>
     </div>`;
 }

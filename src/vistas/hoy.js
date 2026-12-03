@@ -33,15 +33,15 @@ export function vistaDia(ctx, iso) {
   return html`
     <header class="cabecera cabecera-dia">
       <div class="nav-dia">
-        <a class="btn-icono" href="#/dia/${sumarDias(iso, -1)}" aria-label="Día anterior">${icono('atras')}</a>
+        <a class="btn-icono" href="#dia-${sumarDias(iso, -1)}" aria-label="Día anterior">${icono('atras')}</a>
         <div class="nav-dia-centro">
           <p class="sobre">${dia.semana.nombre}</p>
           <h1>${esHoy ? 'Hoy · ' : ''}${formatoLargo(iso)}</h1>
           <p class="etiquetas">${insignia(info.etiqueta, TIPO_MODO[info.modo] || 'neutra')}${info.modoMinimo ? insignia('Modo mínimo', 'marca', 'rayo') : ''}</p>
         </div>
-        <a class="btn-icono" href="#/dia/${sumarDias(iso, 1)}" aria-label="Día siguiente">${icono('flecha')}</a>
+        <a class="btn-icono" href="#dia-${sumarDias(iso, 1)}" aria-label="Día siguiente">${icono('flecha')}</a>
       </div>
-      ${!esHoy ? html`<p class="centrado"><a class="btn-texto" href="#/hoy">${icono('hoy', 'ico-mini')}Volver a hoy</a></p>` : ''}
+      ${!esHoy ? html`<p class="centrado"><a class="btn-texto" href="#hoy">${icono('hoy', 'ico-mini')}Volver a hoy</a></p>` : ''}
     </header>
 
     ${fuera ? html`<p class="banda">Este día es anterior al inicio del plan (${formatoCorto(plan.inicio)}).</p>` : ''}
@@ -100,10 +100,11 @@ function bienvenida(ctx) {
     <section class="bienvenida">
       <h2>Así funciona Rumbo</h2>
       <ol>
-        <li><b>Marca</b> lo que haces: se guarda en tu GitHub y aparece en todos tus dispositivos.</li>
+        <li><b>Marca</b> lo que haces: se guarda en tu ${ctx.almacen.nombreNube === 'Claude' ? 'cuenta de Claude' : 'GitHub'} y aparece en todos tus dispositivos.</li>
         <li><b>Registra</b> tu diagnóstico de inglés: con ese dato elijo tu ruta y tus bloques.</li>
         <li><b>Nutre</b> el plan con tus clases, viajes, decisiones y datos nuevos: el plan se recalcula.</li>
         <li>Los <b>domingos</b> haces la revisión semanal y ajusto tus metas.</li>
+        ${ctx.almacen.enClaude ? html`<li>¿Dudas o cambios grandes? Conversa con tu <b>coach</b> en Nutrir: lee tu avance real y propone ajustes.</li>` : ''}
       </ol>
       <button class="btn btn-chico" data-accion="ocultar" data-clave="ocu:bienvenida">Entendido</button>
     </section>`;
@@ -245,7 +246,7 @@ function bloqueSemana(ctx, iso) {
     <section class="seccion">
       <div class="seccion-cabeza">
         <div><h2>Tu semana</h2><p class="seccion-sub">Del ${formatoCorto(r.lunes)} al ${formatoCorto(r.domingo)} · metas orientativas</p></div>
-        <a class="btn-texto" href="#/mes">Ver el mes</a>
+        <a class="btn-texto" href="#mes">Ver el mes</a>
       </div>
       <div class="anillos">
         ${plan.areas.map((a) => anillo(a.id, r.progreso[a.id].pct, a.corto || a.nombre, fmt(a.id, r.progreso[a.id])))}

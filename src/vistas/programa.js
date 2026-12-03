@@ -43,7 +43,7 @@ export function vistaPrograma(ctx) {
   const costos = plan.costos?.programa;
 
   return html`
-    ${cabecera(conf.titulo || area.nombre, { sobre: 'Área', atras: '#/areas', texto: conf.texto || area.desc })}
+    ${cabecera(conf.titulo || area.nombre, { sobre: 'Área', atras: '#areas', texto: conf.texto || area.desc })}
 
     ${(plan.cuentas || []).length ? html`
       <div class="cuentas">

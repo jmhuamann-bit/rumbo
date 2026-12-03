@@ -36,7 +36,7 @@ export function vistaAreas(ctx) {
         const p = sem.progreso[a.id];
         const txt = p.unidad === 'act' ? `${p.actual} de ${p.meta} actividades esta semana` : `${horasCortas(p.actual)} de ${horasCortas(p.meta)} esta semana`;
         return html`
-          <a class="area-tarjeta area-${a.id}" href="#/${a.id}">
+          <a class="area-tarjeta area-${a.id}" href="#${a.id}">
             <span class="area-ico">${icono(ICONOS[a.id] || 'info')}</span>
             <span class="area-titulo">${a.nombre}</span>
             <span class="area-linea">${lineaDe(ctx, a.id)}</span>

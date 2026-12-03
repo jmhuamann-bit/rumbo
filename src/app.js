@@ -1,10 +1,12 @@
 /* Rumbo: arranque, rutas y acciones. */
 import { Almacen, nuevoId } from './almacen.js';
-import { html, render, icono, aviso, abrirHoja, cerrarHoja, hayHoja, datosFormulario, copiarTexto, descargarArchivo } from './ui.js';
+import { html, render, icono, aviso, abrirHoja, cerrarHoja, hayHoja, datosFormulario, copiarTexto, descargarArchivo, confirmar, hojaTexto } from './ui.js';
 import { hoyISO, sumarDias, formatoLargo, formatoCorto } from './fechas.js';
 import { valor, nivelUnidad, config, rutaIngles, construirDia } from './motor.js';
-import { generarICS } from './ics.js';
+import { generarICS, generarCSV } from './ics.js';
 import { textoParaClaude, extraerJSON, validarPropuesta } from './exportar.js';
+import { ofrecerArchivo, enlaceArtefacto, codigoError } from './claude.js';
+import { mensajesCoach, separarRespuesta, formatearCoach } from './coach.js';
 import { hojaTarea, hojaRegistro, hojaResultado, hojaCierre, hojaPropuesta } from './hojas.js';
 import { vistaDia } from './vistas/hoy.js';
 import { vistaMes } from './vistas/mes.js';
@@ -14,13 +16,13 @@ import { vistaPrograma } from './vistas/programa.js';
 import { vistaFinanzas } from './vistas/finanzas.js';
 import { vistaVida } from './vistas/vida.js';
 import { vistaNutrir } from './vistas/nutrir.js';
-import { vistaAjustes, vistaConectar, TEXTO_SYNC } from './vistas/ajustes.js';
+import { vistaAjustes, vistaConectar, textoSync } from './vistas/ajustes.js';
 import { urlSegura, fijarAreas, AREAS } from './vistas/comunes.js';
 import { fijarNombres } from './graficos.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const almacen = new Almacen();
-const ui = { semanaMes: null, filtroBitacora: 'todas', editarCheckin: false, propuesta: null };
+const ui = { semanaMes: null, filtroBitacora: 'todas', editarCheckin: false, propuesta: null, coach: { mensajes: [], pensando: false, error: '', control: null } };
 const abiertos = new Set();
 let ctx = null;
 let ultimaVista = '';
@@ -31,11 +33,25 @@ function contexto() {
   return { plan: almacen.plan, estado: almacen.estado, hoy: hoyISO(), almacen, ui, tareas: new Map(), consejos: new Map(), version: VERSION };
 }
 
+/* Rutas con nombre simple (#hoy, #dia-2026-12-05, #nutrir-revision): es lo único
+   que pasa entre la dirección del artefacto de Claude y la página. También
+   acepta la forma antigua (#/dia/2026-12-05). */
+const VISTAS = ['hoy', 'dia', 'mes', 'areas', 'ingles', 'programa', 'finanzas', 'vida', 'nutrir', 'ajustes'];
+
 function ruta() {
-  const h = location.hash.replace(/^#\/?/, '');
-  const [vista = 'hoy', param = ''] = h.split('/');
-  return { vista: vista || 'hoy', param };
+  let h = location.hash.replace(/^#\/?/, '');
+  try { h = decodeURIComponent(h); } catch { /* se queda como vino */ }
+  if (h.includes('/')) {
+    const [vista = 'hoy', param = ''] = h.split('/');
+    return { vista: vista || 'hoy', param };
+  }
+  const m = h.match(/^([a-z]+)(?:-(.+))?$/);
+  if (m && VISTAS.includes(m[1])) return { vista: m[1], param: m[2] || '' };
+  return { vista: 'hoy', param: '' };
 }
+
+/** Normaliza un destino (#/nutrir/revision → #nutrir-revision). */
+const destino = (ir) => '#' + String(ir || '').replace(/^#\/?/, '').replace('/', '-');
 
 const TITULOS = { hoy: 'Hoy', dia: 'Día', mes: 'Mes', areas: 'Áreas', nutrir: 'Nutrir', ajustes: 'Ajustes' };
 const nombreMes = () => almacen.plan?.textos?.mesNav || 'Mes';
@@ -51,27 +67,27 @@ function armazon() {
   ];
   const inferior = [['hoy', 'Hoy', 'hoy'], ['mes', 'Mes', 'mes'], ['areas', 'Áreas', 'areas'], ['nutrir', 'Nutrir', 'nutrir'], ['ajustes', 'Ajustes', 'ajustes']];
   return html`
-    <a class="saltar" href="#vista">Ir al contenido</a>
+    <a class="saltar" href="#hoy" data-accion="saltar">Ir al contenido</a>
     <aside class="lateral">
-      <a class="marca" href="#/hoy"><img src="iconos/icono.svg" alt="" width="30" height="30"><span>Rumbo</span></a>
+      <a class="marca" href="#hoy"><img src="iconos/icono.svg" alt="" width="30" height="30"><span>Rumbo</span></a>
       <nav aria-label="Secciones">
-        ${enlaces.slice(0, 2).map(([r, n, i]) => html`<a href="#/${r}" data-nav="${r}">${icono(i)}<span data-nombre="${r}">${n}</span></a>`)}
+        ${enlaces.slice(0, 2).map(([r, n, i]) => html`<a href="#${r}" data-nav="${r}">${icono(i)}<span data-nombre="${r}">${n}</span></a>`)}
         <p class="nav-grupo">Áreas</p>
-        ${enlaces.slice(2, 6).map(([r, n, i]) => html`<a href="#/${r}" data-nav="${r}"><span class="punto punto-${r}" aria-hidden="true"></span><span data-nombre="${r}">${n}</span></a>`)}
+        ${enlaces.slice(2, 6).map(([r, n, i]) => html`<a href="#${r}" data-nav="${r}"><span class="punto punto-${r}" aria-hidden="true"></span><span data-nombre="${r}">${n}</span></a>`)}
         <p class="nav-grupo">Plan</p>
-        ${enlaces.slice(6).map(([r, n, i]) => html`<a href="#/${r}" data-nav="${r}">${icono(i)}<span>${n}</span></a>`)}
+        ${enlaces.slice(6).map(([r, n, i]) => html`<a href="#${r}" data-nav="${r}">${icono(i)}<span>${n}</span></a>`)}
       </nav>
       <button class="sync" data-accion="sincronizar" data-sync></button>
     </aside>
     <div class="principal">
       <header class="barra-movil">
-        <a class="marca" href="#/hoy"><img src="iconos/icono.svg" alt="" width="26" height="26"><span>Rumbo</span></a>
+        <a class="marca" href="#hoy"><img src="iconos/icono.svg" alt="" width="26" height="26"><span>Rumbo</span></a>
         <button class="sync" data-accion="sincronizar" data-sync></button>
       </header>
       <main id="vista" tabindex="-1"></main>
     </div>
     <nav class="inferior" aria-label="Secciones">
-      ${inferior.map(([r, n, i]) => html`<a href="#/${r}" data-nav="${r}">${icono(i)}<span>${n}</span></a>`)}
+      ${inferior.map(([r, n, i]) => html`<a href="#${r}" data-nav="${r}">${icono(i)}<span>${n}</span></a>`)}
     </nav>
     <button class="fab" data-accion="registro" aria-label="Registrar algo que hiciste" data-tip="Registrar algo que hiciste">${icono('mas')}</button>`;
 }
@@ -82,9 +98,10 @@ function actualizarSync() {
   for (const b of document.querySelectorAll('[data-sync]')) {
     b.className = `sync sync-${s.estado}`;
     b.innerHTML = '';
-    render(b, html`${icono(ico, s.estado === 'sincronizando' ? 'girando' : '')}<span>${TEXTO_SYNC[s.estado] || ''}</span>`);
-    b.title = s.mensaje || TEXTO_SYNC[s.estado] || '';
-    b.setAttribute('aria-label', `${TEXTO_SYNC[s.estado] || ''}. Sincronizar ahora`);
+    const texto = textoSync(s.estado, almacen);
+    render(b, html`${icono(ico, s.estado === 'sincronizando' || s.estado === 'conectando' ? 'girando' : '')}<span>${texto}</span>`);
+    b.title = s.mensaje || texto;
+    b.setAttribute('aria-label', `${texto}. Guardar ahora`);
   }
 }
 
@@ -132,7 +149,7 @@ function pintar() {
     }
   } catch (e) {
     console.error(e);
-    plantilla = html`<div class="vacio"><p>Algo falló al mostrar esta pantalla: ${e.message}</p><p><a class="btn" href="#/hoy">Volver a Hoy</a></p></div>`;
+    plantilla = html`<div class="vacio"><p>Algo falló al mostrar esta pantalla: ${e.message}</p><p><a class="btn" href="#hoy">Volver a Hoy</a></p></div>`;
   }
   render(main, plantilla);
   for (const d of main.querySelectorAll('details[data-id]')) if (abiertos.has(d.dataset.id)) d.open = true;
@@ -156,11 +173,11 @@ function vistaCargando() {
         <div class="conectar-marca"><img src="iconos/icono.svg" alt="" width="56" height="56"><h1>No pude cargar tu plan</h1><p>${s.mensaje || 'Revisa tu conexión.'}</p></div>
         <div class="botones centrado">
           <button class="btn" data-accion="sincronizar">Reintentar</button>
-          <button class="btn btn-sec" data-accion="desconectar">Usar otra llave</button>
+          ${almacen.enClaude ? '' : html`<button class="btn btn-sec" data-accion="desconectar">Usar otra llave</button>`}
         </div>
       </div>`;
   }
-  return html`<div class="cargando" role="status"><span class="girador" aria-hidden="true"></span><p>Cargando tu plan desde GitHub…</p></div>`;
+  return html`<div class="cargando" role="status"><span class="girador" aria-hidden="true"></span><p>Cargando tu plan${almacen.enClaude ? '' : ' desde GitHub'}…</p></div>`;
 }
 
 function alCambiarRuta() {
@@ -175,7 +192,7 @@ function alCambiarRuta() {
     if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
   }
   if (r.vista === 'ingles' && r.param === 'resultado' && almacen.plan) {
-    history.replaceState(null, '', '#/ingles');
+    try { history.replaceState(null, '', '#ingles'); } catch { /* algunos marcos no lo permiten */ }
     ultimaVista = 'ingles';
     acciones.resultado();
   }
@@ -227,7 +244,7 @@ const acciones = {
     const { clave, fecha } = el.dataset;
     const t = ctx?.tareas.get(`${fecha}|${clave}`);
     if (!t) return;
-    if (t.derivada) { cerrarHoja(); location.hash = t.ir; return; }
+    if (t.derivada) { cerrarHoja(); location.hash = destino(t.ir); return; }
     if (t.hecho) desmarcarTarea(t);
     else { marcarTarea(t, el.dataset.hoy ? hoy() : fecha); celebrar(fecha); }
     if (hayHoja()) cerrarHoja();
@@ -327,9 +344,27 @@ const acciones = {
     abrirHoja(`Cierre · ${formatoCorto(f)}`, hojaCierre(f, almacen.valor('cie:' + f)));
   },
 
-  borrar(el) {
-    if (el.dataset.confirmar && !window.confirm(el.dataset.confirmar)) return;
-    almacen.borrar(el.dataset.clave);
+  async borrar(el) {
+    const clave = el.dataset.clave;
+    if (el.dataset.confirmar && !(await confirmar(el.dataset.confirmar, { si: 'Borrar', peligro: true }))) return;
+    almacen.borrar(clave);
+  },
+
+  saltar() {
+    document.getElementById('vista')?.focus();
+  },
+
+  async 'copiar-texto'(el) {
+    const ta = el.closest('.hoja')?.querySelector('textarea');
+    if (!ta) return;
+    ta.focus();
+    ta.select();
+    try {
+      await copiarTexto(ta.value);
+      aviso('Copiado.', 'ok');
+    } catch {
+      aviso('Texto seleccionado: cópialo con Ctrl+C (o mantén pulsado en el celular).', 'info', 4000);
+    }
   },
 
   nivel(el) {
@@ -363,12 +398,38 @@ const acciones = {
       await copiarTexto(texto);
       aviso('Resumen copiado. Pégalo en Claude.', 'ok');
     } catch {
-      descargarArchivo(`rumbo-para-claude-${hoy()}.md`, texto, 'text/markdown');
+      abrirHoja('Resumen para Claude', hojaTexto(texto, 'Copia este texto y pégalo en Claude.'), { ancho: true });
     }
   },
 
-  'descargar-claude'() {
-    descargarArchivo(`rumbo-para-claude-${hoy()}.md`, textoParaClaude(almacen.plan, almacen.estado, hoy()), 'text/markdown');
+  async 'descargar-claude'() {
+    await guardarArchivo(`rumbo-para-claude-${hoy()}.md`, textoParaClaude(almacen.plan, almacen.estado, hoy()), 'text/markdown', 'Resumen para Claude');
+  },
+
+  /* ---- coach de Claude (dentro de Claude) ---- */
+
+  'coach-sugerencia'(el) {
+    const area = document.querySelector('form[data-form="coach"] textarea[name="texto"]');
+    if (!area) return;
+    area.value = el.dataset.texto || '';
+    area.focus();
+  },
+
+  'coach-nueva'() {
+    ui.coach.control?.abort();
+    ui.coach = { mensajes: [], pensando: false, error: '', control: null };
+    pintar();
+  },
+
+  'coach-detener'() {
+    ui.coach.control?.abort();
+  },
+
+  'coach-revisar'(el) {
+    const m = ui.coach.mensajes[Number(el.dataset.i)];
+    if (!m?.propuesta) return;
+    ui.propuesta = m.propuesta;
+    abrirHoja('Cambios que propone Claude', hojaPropuesta(m.propuesta, almacen.plan, config(almacen.plan, almacen.estado).metas), { ancho: true });
   },
 
   'aplicar-claude'() {
@@ -380,6 +441,7 @@ const acciones = {
     for (const [k, v] of Object.entries(p.metas)) pares.push(['ctx:meta.' + k, { v }]);
     p.notas.forEach((n, i) => pares.push(['ent:' + nuevoId() + 'n' + i, { tipo: 'nota', area: 'vida', texto: n, autor: 'claude', creado: ahora + 100 + i }]));
     almacen.cambiarVarios(pares);
+    for (const m of ui.coach.mensajes) if (m.propuesta === p) m.aplicada = true;
     ui.propuesta = null;
     cerrarHoja();
     aviso(`Aplicado: ${p.tareas.length} tareas, ${Object.keys(p.metas).length} metas y ${p.notas.length} notas.`, 'ok', 4500);
@@ -389,18 +451,19 @@ const acciones = {
     if (!almacen.conectado) return;
     await almacen.sincronizar();
     const s = almacen.estadoSync;
-    if (s.estado === 'ok') aviso('Todo guardado en GitHub.', 'ok', 1800);
+    if (s.estado === 'ok') aviso(`Todo guardado en ${almacen.nombreNube}.`, 'ok', 1800);
     else if (s.mensaje) aviso(s.mensaje, 'error', 4500);
     if (!almacen.plan || ruta().vista === 'ajustes') pintar();
   },
 
-  desconectar() {
+  async desconectar() {
+    if (almacen.enClaude) return;
     const msg = almacen.pendiente
       ? 'Hay cambios que aún no llegan a GitHub y se perderán en este dispositivo. ¿Desconectar igual?'
       : '¿Desconectar este dispositivo? Tu avance sigue en GitHub; para volver necesitarás tu llave o tu enlace personal.';
-    if (!window.confirm(msg)) return;
+    if (!(await confirmar(msg, { si: 'Desconectar', peligro: true }))) return;
     almacen.desconectar();
-    location.hash = '#/hoy';
+    location.hash = '#hoy';
     pintar();
   },
 
@@ -412,25 +475,104 @@ const acciones = {
     aviso('Enlace copiado. Ábrelo solo en tus dispositivos.', 'ok', 4000);
   },
 
-  'descargar-ics'() {
+  async 'descargar-ics'() {
+    if (almacen.enClaude) {
+      const { texto, eventos } = generarCSV(almacen.plan, almacen.estado, hoy(), enlaceArtefacto());
+      const r = await guardarArchivo('rumbo-calendario.csv', texto, 'text/csv', 'Calendario (CSV)');
+      if (r === 'guardado') aviso(`Calendario con ${eventos} eventos listo para importar.`, 'ok');
+      return;
+    }
     const base = `${location.origin}${location.pathname}`;
     const { texto, eventos } = generarICS(almacen.plan, almacen.estado, hoy(), base);
     descargarArchivo('rumbo.ics', texto, 'text/calendar');
     aviso(`Calendario con ${eventos} eventos descargado.`, 'ok');
   },
 
+  async 'copiar-ics'() {
+    const { texto } = generarICS(almacen.plan, almacen.estado, hoy(), enlaceArtefacto());
+    try {
+      await copiarTexto(texto);
+      aviso('Calendario (.ics) copiado.', 'ok');
+    } catch {
+      abrirHoja('Calendario (.ics)', hojaTexto(texto, 'Copia este texto y guárdalo en un archivo llamado rumbo.ics.'), { ancho: true });
+    }
+  },
+
   tema(el) {
     const v = el.dataset.valor;
-    if (v === 'auto') localStorage.removeItem('rumbo.tema');
-    else localStorage.setItem('rumbo.tema', v);
+    try {
+      if (v === 'auto') localStorage.removeItem('rumbo.tema');
+      else localStorage.setItem('rumbo.tema', v);
+    } catch { /* sin almacenamiento: vale solo por esta visita */ }
+    temaElegido = v === 'auto' ? '' : v;
     aplicarTema();
     pintar();
   },
 
-  'descargar-respaldo'() {
-    descargarArchivo(`rumbo-respaldo-${hoy()}.json`, almacen.respaldo());
+  async 'descargar-respaldo'() {
+    const r = await guardarArchivo(`rumbo-respaldo-${hoy()}.json`, almacen.respaldo(), 'application/json', 'Respaldo');
+    if (r === 'guardado' && almacen.enClaude) aviso('Respaldo descargado.', 'ok');
   },
 };
+
+/** Descarga un archivo; dentro de Claude, con su permiso de descargas (o lo muestra para copiar). */
+async function guardarArchivo(nombre, contenido, tipo, titulo) {
+  if (!almacen.enClaude) { descargarArchivo(nombre, contenido, tipo); return 'guardado'; }
+  const r = await ofrecerArchivo(nombre, contenido);
+  if (r === 'cancelado') aviso('Descarga cancelada.', 'info');
+  else if (r === 'ocupado') aviso('Ya hay una descarga esperando tu respuesta.', 'info');
+  else if (r === 'no-disponible') abrirHoja(titulo || nombre, hojaTexto(contenido, `Aquí no se puede descargar. Copia el texto y guárdalo como «${nombre}».`), { ancho: true });
+  return r;
+}
+
+/* ---------- coach de Claude ---------- */
+
+async function preguntarCoach(texto) {
+  const sample = almacen.sample;
+  const c = ui.coach;
+  if (!sample || c.pensando) return;
+  c.error = '';
+  c.mensajes.push({ rol: 'tu', texto });
+  const respuesta = { rol: 'claude', texto: '', escribiendo: true };
+  c.mensajes.push(respuesta);
+  c.pensando = true;
+  c.control = new AbortController();
+  pintar();
+  const nodo = () => document.querySelector('[data-coach-vivo]');
+  try {
+    const entrada = mensajesCoach(almacen.plan, almacen.estado, hoy(), c.mensajes.slice(0, -1));
+    const r = await sample(entrada, {
+      modelTier: 'default',
+      cache: false,
+      signal: c.control.signal,
+      onText: ({ text }) => {
+        respuesta.texto = text || '';
+        const n = nodo();
+        if (n) n.innerHTML = formatearCoach(separarRespuesta(respuesta.texto).visible) || '<p>Pensando…</p>';
+      },
+    });
+    respuesta.texto = r?.text || respuesta.texto;
+    if (r?.truncated) respuesta.cortada = true;
+  } catch (e) {
+    const codigo = codigoError(e);
+    if (e?.name === 'AbortError' || codigo === 'aborted') respuesta.cortada = true;
+    else if (codigo === 'not_granted') { almacen.sample = null; c.error = 'Rumbo no tiene permiso para hablar con Claude en esta vista. Usa «Copiar resumen» y pégalo en un chat.'; }
+    else if (codigo === 'rate_limited') c.error = 'Claude está ocupado ahora. Intenta de nuevo en un momento.';
+    else c.error = e?.message || 'No pude hablar con Claude.';
+    if (e?.text && !respuesta.texto) respuesta.texto = e.text;
+  } finally {
+    respuesta.escribiendo = false;
+    const { propuesta } = separarRespuesta(respuesta.texto);
+    if (propuesta) {
+      try { respuesta.propuesta = validarPropuesta(propuesta, almacen.plan, hoy()); } catch { /* sin cambios aplicables */ }
+      if (respuesta.propuesta && !respuesta.propuesta.tareas.length && !Object.keys(respuesta.propuesta.metas).length && !respuesta.propuesta.notas.length) respuesta.propuesta = null;
+    }
+    if (!respuesta.texto) c.mensajes.splice(c.mensajes.indexOf(respuesta), 1);
+    c.pensando = false;
+    c.control = null;
+    pintar();
+  }
+}
 
 /* ---------- formularios ---------- */
 
@@ -456,7 +598,7 @@ const formularios = {
       almacen.conectar(llave);
       pintar();
       await almacen.sincronizar();
-      location.hash = '#/hoy';
+      location.hash = '#hoy';
       pintar();
       aviso('Conectado. Tu avance se guarda en GitHub.', 'ok');
     } catch (e) {
@@ -606,6 +748,15 @@ const formularios = {
     aviso('Día cerrado. Descansa.', 'ok');
   },
 
+  coach(d, form) {
+    const texto = (d.texto || '').trim();
+    if (!texto) return errorForm(form, 'Escribe qué quieres contarle o preguntarle.');
+    if (!almacen.sample) return errorForm(form, 'El coach no está disponible aquí. Usa «Copiar resumen» y pégalo en un chat con Claude.');
+    if (ui.coach.pensando) return;
+    form.reset();
+    return preguntarCoach(texto);
+  },
+
   'importar-claude'(d, form) {
     try {
       const o = extraerJSON(d.texto || '');
@@ -652,10 +803,15 @@ const cambios = {
 
 /* ---------- tema ---------- */
 
+let temaElegido = (() => { try { return localStorage.getItem('rumbo.tema') || ''; } catch { return ''; } })();
+
+/** Tema elegido en Ajustes; si es «Automático», sigue al visor de Claude (data-theme) o al sistema. */
 function aplicarTema() {
-  const t = localStorage.getItem('rumbo.tema');
-  if (t === 'claro' || t === 'oscuro') document.documentElement.dataset.tema = t;
-  else delete document.documentElement.dataset.tema;
+  const raiz = document.documentElement;
+  const visor = raiz.dataset.theme === 'dark' ? 'oscuro' : raiz.dataset.theme === 'light' ? 'claro' : '';
+  const t = temaElegido === 'claro' || temaElegido === 'oscuro' ? temaElegido : visor;
+  if (t) raiz.dataset.tema = t;
+  else delete raiz.dataset.tema;
 }
 
 /* ---------- ayudas flotantes ---------- */
@@ -699,15 +855,18 @@ function iniciarAyudas() {
 /* ---------- arranque ---------- */
 
 function leerEnlaceMagico() {
+  if (almacen.enClaude) return;
   const m = location.hash.match(/[#&]llave=([^&]+)/);
   if (!m) return;
   const llave = decodeURIComponent(m[1]).trim();
-  history.replaceState(null, '', `${location.pathname}${location.search}#/hoy`);
+  history.replaceState(null, '', `${location.pathname}${location.search}#hoy`);
   if (llave) almacen.conectar(llave);
 }
 
 function iniciar() {
   aplicarTema();
+  new MutationObserver(aplicarTema).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  document.body.classList.toggle('en-claude', almacen.enClaude);
   leerEnlaceMagico();
   render(document.getElementById('app'), armazon());
 
@@ -739,22 +898,27 @@ function iniciar() {
 
   almacen.on('estado', programarPintado);
   almacen.on('plan', programarPintado);
+  almacen.on('capacidades', () => { if (ruta().vista === 'nutrir') programarPintado(); });
   almacen.on('sync', () => { actualizarSync(); if (!almacen.plan) programarPintado(); });
 
+  // Dentro de Claude los cambios llegan en vivo: aquí solo se guarda lo pendiente.
   document.addEventListener('visibilitychange', () => {
     if (!almacen.conectado) return;
-    if (document.visibilityState === 'visible') { almacen.sincronizar(); programarPintado(); }
+    if (document.visibilityState === 'visible') { if (!almacen.enClaude) almacen.sincronizar(); programarPintado(); }
     else if (almacen.pendiente) almacen.sincronizar();
   });
   window.addEventListener('online', () => almacen.sincronizar());
-  setInterval(() => { if (almacen.conectado && document.visibilityState === 'visible') almacen.sincronizar(); }, 60000);
+  if (!almacen.enClaude) setInterval(() => { if (almacen.conectado && document.visibilityState === 'visible') almacen.sincronizar(); }, 60000);
+  // Cambio de día con la página abierta: vuelve a pintar «Hoy».
+  let dia = hoy();
+  setInterval(() => { if (hoy() !== dia) { dia = hoy(); programarPintado(); } }, 60000);
 
   iniciarAyudas();
   ultimaVista = ruta().vista + ruta().param;
   alCambiarRuta();
-  if (almacen.conectado) almacen.sincronizar();
+  almacen.iniciar();
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:' && !almacen.dev) {
+  if (!almacen.enClaude && 'serviceWorker' in navigator && location.protocol === 'https:' && !almacen.dev) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }

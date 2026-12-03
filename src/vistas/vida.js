@@ -29,7 +29,7 @@ export function vistaVida(ctx) {
   const logs = registros(estado).slice(0, 15);
 
   return html`
-    ${cabecera('Vida', { sobre: 'Área', atras: '#/areas', texto: 'Vacaciones de verdad: moverte, ver a tus amigos, descansar y ordenar tu vida. También es parte del plan, no un premio.' })}
+    ${cabecera('Vida', { sobre: 'Área', atras: '#areas', texto: 'Vacaciones de verdad: moverte, ver a tus amigos, descansar y ordenar tu vida. También es parte del plan, no un premio.' })}
 
     <div class="stats">
       ${stat(`${pv.actual}/${pv.meta}`, 'actividades esta semana')}
@@ -45,7 +45,7 @@ export function vistaVida(ctx) {
       <p class="dato-grande">${Math.min(corridas.length, sesiones.length)} <small>de ${sesiones.length} sesiones</small></p>
       ${barraAvance(Math.min(1, corridas.length / sesiones.length), 'vida', 'Avance del plan de running')}
       <p class="nota">${sig ? html`<b>Próxima sesión:</b> ${sig.texto} (${minutosATexto(sig.min)}). ${sig.det || ''}` : html`<b>Plan completo.</b> ${v.mantenimiento.det}`}</p>
-      <p class="nota">Días de correr: ${cfg.diasCorrer.map((w) => DIAS[w]).join(', ')} · fuerza: ${cfg.diasFuerza.map((w) => DIAS[w]).join(', ')} · amigos: ${cfg.diasSocial.map((w) => DIAS[w]).join(', ')}. Cámbialos en <a href="#/ajustes">Ajustes</a>.</p>
+      <p class="nota">Días de correr: ${cfg.diasCorrer.map((w) => DIAS[w]).join(', ')} · fuerza: ${cfg.diasFuerza.map((w) => DIAS[w]).join(', ')} · amigos: ${cfg.diasSocial.map((w) => DIAS[w]).join(', ')}. Cámbialos en <a href="#ajustes">Ajustes</a>.</p>
       ${corridas.length ? html`<details class="plegable-simple" data-id="corridas"><summary>Tus salidas <small>${corridas.length}</small></summary><ul class="lista-puntos">${corridas.map((c) => html`<li>${formatoCorto(c.f)}${c.m ? ` · ${minutosATexto(c.m)}` : ''}</li>`)}</ul></details>` : ''}
     `, { sub: 'Del trote con pausas a 30 minutos continuos, 3 veces por semana.' })}
 

@@ -1,6 +1,7 @@
 /* Nutrir: todo lo que agregas aquí cambia el plan. */
-import { html, icono } from '../ui.js';
+import { html, icono, crudo } from '../ui.js';
 import { valor, entradas, config, resumenSemana } from '../motor.js';
+import { SUGERENCIAS, separarRespuesta, formatearCoach, resumenPropuesta } from '../coach.js';
 import { formatoCorto, semanaISO, horasCortas, lunesDe, sumarDias } from '../fechas.js';
 import { cabecera, seccion, insignia, chipArea, enlace, vacio, AREAS } from './comunes.js';
 
@@ -30,7 +31,9 @@ export function vistaNutrir(ctx) {
     ${seccion('Agregar', formEntrada(plan, hoy), { id: 'agregar' })}
     ${seccion('Revisión semanal', formRevision(ctx), { id: 'revision', sub: 'Los domingos, 15 minutos. Con esto ajusto tus metas de la próxima semana.' })}
     ${seccion('Clases de inglés', formClases(ctx), { id: 'clases', sub: 'Con tu horario, las clases aparecen en cada día y el estudio propio se acorta.' })}
-    ${seccion('Retroalimentar con Claude', bloqueClaude(), { id: 'claude', sub: 'Para ajustes grandes: Claude lee tu avance real y propone cambios que importas aquí.' })}
+    ${ctx.almacen.enClaude
+      ? seccion('Tu coach: Claude', bloqueCoach(ctx), { id: 'claude', sub: 'Conversa sobre tu avance real. Si propone cambios, los revisas y los aplicas con un toque.' })
+      : seccion('Retroalimentar con Claude', bloqueClaude(), { id: 'claude', sub: 'Para ajustes grandes: Claude lee tu avance real y propone cambios que importas aquí.' })}
 
     ${seccion('Bitácora', html`
       ${ents.length ? html`
@@ -145,6 +148,56 @@ function formClases(ctx) {
       <button class="btn" type="submit">Guardar clases</button>
       ${c.activo ? html`<button class="btn btn-sec" type="button" data-accion="quitar-clases">Ya no llevo clases</button>` : ''}
     </form>`;
+}
+
+function bloqueCoach(ctx) {
+  const { almacen } = ctx;
+  const c = ctx.ui.coach;
+  if (!almacen.sample) {
+    if (!almacen.sampleListo) return html`<p class="nota">${icono('girar', 'ico-mini girando')}Conectando con Claude…</p>`;
+    return html`
+      <p class="nota">El coach no está disponible en esta vista. Puedes conversar con Claude en un chat aparte:</p>
+      ${bloqueClaude()}`;
+  }
+  return html`
+    <div class="coach">
+      ${c.mensajes.length
+        ? html`<ol class="coach-chat">${c.mensajes.map((m, i) => burbuja(m, i))}</ol>`
+        : html`
+          <p class="nota">Claude lee tu avance de las últimas dos semanas, tus metas, resultados y bitácora, y te responde aquí mismo.</p>
+          <div class="chips coach-sugerencias">${SUGERENCIAS.map((s) => html`<button type="button" class="chip" data-accion="coach-sugerencia" data-texto="${s}">${s}</button>`)}</div>`}
+      ${c.error ? html`<p class="texto-alerta" role="alert">${c.error}</p>` : ''}
+      <form class="formulario coach-form" data-form="coach">
+        <label class="campo"><span>${c.mensajes.length ? 'Responder' : 'Tu mensaje'}</span><textarea name="texto" rows="3" maxlength="2000" required placeholder="Cuéntale cómo te fue o qué quieres cambiar"></textarea></label>
+        <div class="botones">
+          ${c.pensando
+            ? html`<button type="button" class="btn btn-sec" data-accion="coach-detener">Detener</button>`
+            : html`<button class="btn" type="submit">Enviar a Claude</button>`}
+          ${c.mensajes.length && !c.pensando ? html`<button type="button" class="btn btn-sec" data-accion="coach-nueva">Nueva conversación</button>` : ''}
+        </div>
+      </form>
+      <details class="plegable-simple" data-id="coach-manual">
+        <summary>Prefiero conversar en un chat aparte</summary>
+        ${bloqueClaude()}
+      </details>
+    </div>`;
+}
+
+function burbuja(m, i) {
+  if (m.rol === 'tu') {
+    return html`<li class="coach-msg coach-tu"><p class="coach-quien">Tú</p><div class="coach-texto">${crudo(formatearCoach(m.texto))}</div></li>`;
+  }
+  const { visible } = separarRespuesta(m.texto);
+  const cuerpo = crudo(formatearCoach(visible) || (m.escribiendo ? '<p>Pensando…</p>' : ''));
+  return html`
+    <li class="coach-msg coach-claude">
+      <p class="coach-quien">Claude</p>
+      ${m.escribiendo ? html`<div class="coach-texto" data-coach-vivo aria-busy="true">${cuerpo}</div>` : html`<div class="coach-texto">${cuerpo}</div>`}
+      ${m.cortada ? html`<p class="nota">Respuesta incompleta.</p>` : ''}
+      ${m.propuesta ? html`<div class="coach-propuesta">${m.aplicada
+        ? insignia('Cambios aplicados', 'ok', 'check')
+        : html`<button type="button" class="btn btn-chico" data-accion="coach-revisar" data-i="${i}">Revisar cambios propuestos (${resumenPropuesta(m.propuesta)})</button>`}</div>` : ''}
+    </li>`;
 }
 
 function bloqueClaude() {

@@ -1,54 +1,44 @@
 /* Almacén de Rumbo: guarda todo en el navegador (funciona sin conexión) y lo
-   sincroniza con el repositorio privado de GitHub. Cada dato es un registro con
-   marca de tiempo; al juntar dos dispositivos gana el cambio más reciente por
-   registro, así nada se pisa entero. */
+   sincroniza con la nube. Hay tres modos:
+   - claude: Rumbo es un artefacto de Claude y el avance vive en la base de datos
+     privada de la página (sin llaves; ver claude.js).
+   - github: el avance vive en un repositorio privado de GitHub (con una llave).
+   - dev: igual que github, contra el servidor local de pruebas.
+   Cada dato es un registro con marca de tiempo; al juntar dos dispositivos gana
+   el cambio más reciente por registro, así nada se pisa entero. */
 import { ClienteGitHub, ErrorGitHub } from './github.js';
+import { NubeClaude, modoClaude, usar } from './claude.js';
+import { estadoVacio, fusionar, serializar, huella, gana } from './estado.js';
+
+export { estadoVacio, fusionar, serializar, huella, gana };
 
 export const REPO = { duenio: 'jmhuamann-bit', repo: 'rumbo-datos', rama: 'main' };
 
-const K = {
-  llave: 'rumbo.llave',
-  plan: 'rumbo.plan',
-  planSha: 'rumbo.plan.sha',
-  estado: 'rumbo.estado',
-  estadoSha: 'rumbo.estado.sha',
-  pendiente: 'rumbo.pendiente',
-  dispositivo: 'rumbo.dispositivo',
-  ultima: 'rumbo.ultima',
-  dev: 'rumbo.dev',
-};
+const claves = (p) => ({
+  llave: p + 'llave',
+  plan: p + 'plan',
+  planSha: p + 'plan.sha',
+  estado: p + 'estado',
+  estadoSha: p + 'estado.sha',
+  pendiente: p + 'pendiente',
+  dispositivo: p + 'dispositivo',
+  ultima: p + 'ultima',
+});
+const K_DEV = 'rumbo.dev';
 
 const leer = (k, def = null) => {
   try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch { return def; }
 };
+let avisoGuardar = false;
 const guardar = (k, v) => {
-  try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { console.warn('No se pudo guardar en el navegador', e); }
-};
-
-export function estadoVacio() {
-  return { formato: 1, items: {} };
-}
-
-/** Une dos estados: por cada clave gana la versión con mayor t. */
-export function fusionar(a, b) {
-  const items = { ...(a?.items || {}) };
-  for (const [k, v] of Object.entries(b?.items || {})) {
-    const actual = items[k];
-    if (!actual || (v.t || 0) > (actual.t || 0) || ((v.t || 0) === (actual.t || 0) && JSON.stringify(v) > JSON.stringify(actual))) items[k] = v;
+  try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {
+    if (!avisoGuardar) console.warn('No se pudo guardar en el navegador (se sigue sin copia local)', e?.message || e);
+    avisoGuardar = true;
   }
-  return { formato: 1, items };
-}
-
-/** JSON con una línea por registro, ordenado: diffs legibles en GitHub. */
-export function serializar(estado) {
-  const claves = Object.keys(estado.items || {}).sort();
-  const lineas = claves.map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(estado.items[k])}`);
-  return `{\n "formato": 1,\n "items": {\n${lineas.join(',\n')}\n }\n}\n`;
-}
-
-export function huella(estado) {
-  return serializar(estado || estadoVacio());
-}
+};
+const quitar = (k) => {
+  try { localStorage.removeItem(k); } catch { /* sin almacenamiento */ }
+};
 
 function idAleatorio(n = 8) {
   const abc = 'abcdefghijkmnopqrstuvwxyz23456789';
@@ -63,30 +53,68 @@ export function nuevoId() {
 export function modoDev() {
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (!local) return false;
-  if (new URLSearchParams(location.search).has('dev')) guardar(K.dev, true);
-  return !!leer(K.dev, false);
+  if (new URLSearchParams(location.search).has('dev')) guardar(K_DEV, true);
+  return !!leer(K_DEV, false);
 }
 
 export class Almacen {
   constructor() {
-    this.dev = modoDev();
+    this.modo = modoClaude() ? 'claude' : modoDev() ? 'dev' : 'github';
+    this.dev = this.modo === 'dev';
+    this.K = claves(this.modo === 'claude' ? 'rumbo.c.' : 'rumbo.');
     this.oyentes = {};
-    this.plan = leer(K.plan, null);
-    this.estado = leer(K.estado, null) || estadoVacio();
+    this.plan = leer(this.K.plan, null);
+    this.estado = leer(this.K.estado, null) || estadoVacio();
     this.versionLocal = 0;
     this.enCurso = null;
     this.temporizador = null;
-    this.estadoSync = { estado: this.llave ? 'pendiente' : 'sin-llave', mensaje: '', ultima: leer(K.ultima, null) };
-    if (!localStorage.getItem(K.dispositivo)) guardar(K.dispositivo, idAleatorio(6));
-    this.dispositivo = leer(K.dispositivo);
+    const inicial = this.enClaude ? 'conectando' : this.llave ? 'pendiente' : 'sin-llave';
+    this.estadoSync = { estado: inicial, mensaje: '', ultima: leer(this.K.ultima, null) };
+    let disp = leer(this.K.dispositivo, null);
+    if (!disp) { disp = idAleatorio(6); guardar(this.K.dispositivo, disp); }
+    this.dispositivo = disp;
+    this.nube = this.enClaude ? new NubeClaude(this) : null;
+    this.sample = null; // coach de Claude (solo dentro de Claude)
+    this.sampleListo = false;
   }
 
   on(evento, fn) { (this.oyentes[evento] ||= []).push(fn); }
   emitir(evento, dato) { (this.oyentes[evento] || []).forEach((fn) => fn(dato)); }
 
-  get llave() { return this.dev ? 'dev' : leer(K.llave, ''); }
-  get conectado() { return !!this.llave; }
-  get pendiente() { return !!leer(K.pendiente, false); }
+  get enClaude() { return this.modo === 'claude'; }
+  get nombreNube() { return this.enClaude ? 'Claude' : this.dev ? 'la copia de prueba' : 'GitHub'; }
+  get llave() { return this.dev ? 'dev' : this.enClaude ? '' : leer(this.K.llave, ''); }
+  get conectado() { return this.enClaude || !!this.llave; }
+  get pendiente() { return this.enClaude ? this.nube.hayPendientes() : !!leer(this.K.pendiente, false); }
+
+  /** Arranque. En Claude: carga el plan del artefacto y escucha la base de datos. */
+  async iniciar() {
+    if (!this.enClaude) {
+      if (this.conectado) await this.sincronizar();
+      return;
+    }
+    usar('sample').then((s) => { this.sample = typeof s === 'function' ? s : null; this.sampleListo = true; this.emitir('capacidades'); });
+    const plan = this.cargarPlan();
+    await this.nube.iniciar();
+    await plan;
+  }
+
+  /** Plan publicado junto a la página (modo Claude). */
+  async cargarPlan() {
+    try {
+      const r = await fetch('plan.json', { cache: 'no-cache' });
+      if (!r.ok) throw new Error(`respuesta ${r.status}`);
+      const plan = await r.json();
+      if (!plan || !Array.isArray(plan.areas)) throw new Error('el archivo no es un plan');
+      if (JSON.stringify(plan) !== JSON.stringify(this.plan)) {
+        this.plan = plan;
+        guardar(this.K.plan, plan);
+        this.emitir('plan', plan);
+      }
+    } catch (e) {
+      if (!this.plan) this.ponerSync('error', `No pude cargar tu plan (${e.message}). Revisa tu conexión y vuelve a intentar.`);
+    }
+  }
 
   cliente() {
     const api = this.dev ? `${location.origin}/__gh` : 'https://api.github.com';
@@ -102,20 +130,27 @@ export class Almacen {
   }
 
   conectar(llave) {
-    guardar(K.llave, llave.trim());
+    guardar(this.K.llave, llave.trim());
     this.ponerSync('pendiente');
   }
 
   desconectar() {
-    for (const k of Object.values(K)) if (k !== K.dispositivo) localStorage.removeItem(k);
+    for (const k of Object.values(this.K)) if (k !== this.K.dispositivo) quitar(k);
     this.plan = null;
     this.estado = estadoVacio();
     this.ponerSync('sin-llave');
   }
 
   ponerSync(estado, mensaje = '') {
+    if (this.estadoSync.estado === estado && this.estadoSync.mensaje === mensaje) return;
     this.estadoSync = { ...this.estadoSync, estado, mensaje };
     this.emitir('sync', this.estadoSync);
+  }
+
+  marcarGuardado() {
+    const ahora = new Date().toISOString();
+    guardar(this.K.ultima, ahora);
+    this.estadoSync = { ...this.estadoSync, ultima: ahora };
   }
 
   /* ---- cambios locales ---- */
@@ -152,11 +187,28 @@ export class Almacen {
 
   trasCambio() {
     this.versionLocal++;
-    guardar(K.estado, this.estado);
-    guardar(K.pendiente, true);
+    guardar(this.K.estado, this.estado);
     this.emitir('estado', this.estado);
+    if (this.enClaude) { this.nube.revisar(); return; }
+    guardar(this.K.pendiente, true);
     if (this.estadoSync.estado !== 'sin-llave') this.ponerSync('pendiente');
     this.programar(2500);
+  }
+
+  /** Registros que llegaron de la nube (modo Claude): gana el más reciente. */
+  aplicarRemoto(items) {
+    let nuevos = null;
+    for (const [k, v] of Object.entries(items)) {
+      const actual = (nuevos || this.estado.items)[k];
+      if (actual && !gana(v, actual)) continue;
+      if (actual && JSON.stringify(actual) === JSON.stringify(v)) continue;
+      nuevos ||= { ...this.estado.items };
+      nuevos[k] = v;
+    }
+    if (!nuevos) return;
+    this.estado = { ...this.estado, items: nuevos };
+    guardar(this.K.estado, this.estado);
+    this.emitir('estado', this.estado);
   }
 
   importarEstado(otro) {
@@ -172,6 +224,10 @@ export class Almacen {
   /* ---- sincronización ---- */
 
   async sincronizar() {
+    if (this.enClaude) {
+      if (!this.plan) await this.cargarPlan();
+      return this.nube.subir();
+    }
     if (!this.conectado) { this.ponerSync('sin-llave'); return; }
     if (this.enCurso) { this.repetir = true; return this.enCurso; }
     this.enCurso = this._sincronizar().finally(() => {
@@ -182,6 +238,7 @@ export class Almacen {
   }
 
   async _sincronizar() {
+    const K = this.K;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) { this.ponerSync('sin-conexion', 'Sin internet: tus cambios quedan guardados en este dispositivo.'); return; }
     this.ponerSync('sincronizando');
     const c = this.cliente();
@@ -227,13 +284,11 @@ export class Almacen {
           else this.repetir = true;
           break;
         } catch (e) {
-          if (e.tipo === 'conflicto' && intento < 3) { localStorage.removeItem(K.estadoSha); continue; }
+          if (e.tipo === 'conflicto' && intento < 3) { quitar(K.estadoSha); continue; }
           throw e;
         }
       }
-      const ahora = new Date().toISOString();
-      guardar(K.ultima, ahora);
-      this.estadoSync.ultima = ahora;
+      this.marcarGuardado();
       this.ponerSync(this.pendiente ? 'pendiente' : 'ok');
     } catch (e) {
       const msg = e instanceof ErrorGitHub ? e.message : `Error inesperado: ${e.message}`;

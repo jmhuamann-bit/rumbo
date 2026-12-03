@@ -36,7 +36,7 @@ export function vistaMes(ctx) {
     const etq = dia.info.autor.etiqueta || dia.info.especial?.etiqueta || '';
     const tip = `${formatoLargo(d)}${etq ? ' · ' + etq : ''}\n${d <= hoy ? `${hechas} de ${contables.length} tareas hechas` : `${contables.length} tareas planificadas`}`;
     return html`
-      <a class="${clases.join(' ')}" href="#/dia/${d}" data-tip="${tip}" aria-label="${tip.replace('\n', '. ')}">
+      <a class="${clases.join(' ')}" href="#dia-${d}" data-tip="${tip}" aria-label="${tip.replace('\n', '. ')}">
         <span class="cal-num">${num}</span>
         ${etq ? html`<span class="cal-etq">${etq.replace(/^Feriado · /, '')}</span>` : ''}
         ${puntosDia(porArea)}

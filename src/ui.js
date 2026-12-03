@@ -166,3 +166,33 @@ export function descargarArchivo(nombre, contenido, tipo = 'application/json') {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
+
+/** Confirmación dentro de la página (el visor de Claude bloquea window.confirm). */
+export function confirmar(mensaje, { si = 'Sí', no = 'Cancelar', peligro = false, titulo = 'Confirmar' } = {}) {
+  return new Promise((resolver) => {
+    let listo = false;
+    const fin = (v) => { if (!listo) { listo = true; resolver(v); } };
+    const hoja = abrirHoja(titulo, html`
+      <p class="confirmar-texto">${mensaje}</p>
+      <div class="botones">
+        <button type="button" class="btn ${peligro ? 'btn-peligro' : ''}" data-respuesta="si">${si}</button>
+        <button type="button" class="btn btn-sec" data-respuesta="no">${no}</button>
+      </div>`, { alCerrar: () => fin(false) });
+    hoja.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-respuesta]');
+      if (!b) return;
+      fin(b.dataset.respuesta === 'si');
+      cerrarHoja();
+    });
+    // En acciones que borran, el foco empieza en «Cancelar».
+    setTimeout(() => hoja.querySelector(`[data-respuesta="${peligro ? 'no' : 'si'}"]`)?.focus(), 60);
+  });
+}
+
+/** Contenido de una hoja con un texto para copiar a mano (cuando no se puede descargar ni copiar solo). */
+export function hojaTexto(texto, nota) {
+  return html`
+    ${nota ? html`<p class="nota">${nota}</p>` : ''}
+    <textarea class="texto-copiable" readonly rows="12" aria-label="Texto para copiar">${texto}</textarea>
+    <div class="botones"><button type="button" class="btn" data-accion="copiar-texto">${icono('copiar', 'ico-mini')}Copiar</button></div>`;
+}
