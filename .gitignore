@@ -1,0 +1,3 @@
+.datos-dev/
+node_modules/
+*.log
